@@ -19,6 +19,13 @@ type wsClient struct {
 	conn    *websocket.Conn
 	dom     *fakeDOM
 	applied int
+	noAck   bool // drop batches unapplied, as if the connection died first
+	replies map[int]wsReply
+}
+
+type wsReply struct {
+	V json.RawMessage
+	E string
 }
 
 func dialCircuit(t *testing.T, srv *httptest.Server, id string, seq int, dom *fakeDOM) *wsClient {
@@ -30,36 +37,64 @@ func dialCircuit(t *testing.T, srv *httptest.Server, id string, seq int, dom *fa
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &wsClient{t: t, conn: conn, dom: dom, applied: seq}
+	return &wsClient{t: t, conn: conn, dom: dom, applied: seq, replies: map[int]wsReply{}}
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
-// until reads messages, applying batches and acking them, until the DOM text contains want.
+// step reads one message, applying and acking batches and recording replies.
+func (w *wsClient) step(ctx context.Context) error {
+	_, data, err := w.conn.Read(ctx)
+	if err != nil {
+		return err
+	}
+	var m struct {
+		T string          `json:"t"`
+		N int             `json:"n"`
+		O json.RawMessage `json:"o"`
+		I int             `json:"i"`
+		V json.RawMessage `json:"v"`
+		E string          `json:"e"`
+	}
+	must0(json.Unmarshal(data, &m))
+	switch {
+	case m.T == "r":
+		w.replies[m.I] = wsReply{m.V, m.E}
+	case m.T != "b" || m.N <= w.applied || w.noAck:
+	case m.N != w.applied+1:
+		w.t.Fatalf("batch gap: got %d after %d", m.N, w.applied)
+	default:
+		w.dom.apply(m.O)
+		w.applied = m.N
+		w.send(map[string]any{"t": "a", "s": m.N})
+	}
+	return nil
+}
+
+// until reads messages until the DOM text contains want.
 func (w *wsClient) until(want string) {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for !strings.Contains(textF(w.dom.root), want) {
-		_, data, err := w.conn.Read(ctx)
-		if err != nil {
+		if err := w.step(ctx); err != nil {
 			w.t.Fatalf("waiting for %q (have %q): %v", want, textF(w.dom.root), err)
 		}
-		var m struct {
-			T string          `json:"t"`
-			N int             `json:"n"`
-			O json.RawMessage `json:"o"`
+	}
+}
+
+// reply reads messages until the reply to call id arrives.
+func (w *wsClient) reply(id int) wsReply {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		if r, ok := w.replies[id]; ok {
+			return r
 		}
-		must0(json.Unmarshal(data, &m))
-		if m.T != "b" || m.N <= w.applied {
-			continue
+		if err := w.step(ctx); err != nil {
+			w.t.Fatalf("waiting for reply %d: %v", id, err)
 		}
-		if m.N != w.applied+1 {
-			w.t.Fatalf("batch gap: got %d after %d", m.N, w.applied)
-		}
-		w.dom.apply(m.O)
-		w.applied = m.N
-		w.send(map[string]any{"t": "a", "s": m.N})
 	}
 }
 

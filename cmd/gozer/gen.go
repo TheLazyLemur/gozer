@@ -34,7 +34,8 @@ type gen struct {
 	path    string
 	runtime string
 	local   map[string]bool // components declared by .gozer files in this package
-	editor  bool            // tolerate broken Go and emit completion probes
+	islands map[string]islandUse
+	editor  bool // tolerate broken Go and emit completion probes
 	dotAt   int
 	out     output
 }
@@ -69,8 +70,8 @@ func (g *gen) fail(line int, format string, args ...any) {
 
 // generate turns a parsed template into Go source. The result is not gofmt'ed
 // so that spans stay valid; the CLI formats it before writing.
-func generate(path, pkg, runtime string, local map[string]bool, f *file, editor bool, dotAt int) (out *output, err error) {
-	g := &gen{path: path, runtime: runtime, local: local, editor: editor, dotAt: dotAt}
+func generate(path, pkg, runtime string, local map[string]bool, islands map[string]islandUse, f *file, editor bool, dotAt int) (out *output, err error) {
+	g := &gen{path: path, runtime: runtime, local: local, islands: islands, editor: editor, dotAt: dotAt}
 	g.out.marks = f.marks
 	defer func() {
 		if r := recover(); r != nil {
@@ -419,8 +420,12 @@ func (g *gen) component(el elemN, slice string) {
 		g.p("Render\n")
 	}
 	g.out.tags = append(g.out.tags, tagInfo{el.tag, el.start, el.head, probe})
+	isl, island := g.islands[el.tag]
+	var props []attrN
 	for _, a := range el.attrs {
 		switch name := a.name; {
+		case island && !strings.HasPrefix(name, "@") && !isl.handlers[name]:
+			props = append(props, a)
 		case name == "@key":
 		case name == "@ref":
 			g.src(code(a))
@@ -445,6 +450,22 @@ func (g *gen) component(el elemN, slice string) {
 			g.p(" = ")
 			g.value(el.line, a)
 			g.p("\n")
+		}
+	}
+	if island {
+		// a literal, so a wrong prop name or type fails go build
+		g.p("%s.Props = %s{", p, isl.props)
+		for _, a := range props {
+			g.src(goSrc{a.name, a.namePos})
+			g.p(": ")
+			g.value(el.line, a)
+			g.p(", ")
+		}
+		g.p("}\n")
+		for _, k := range el.kids {
+			if significant(k) {
+				g.fail(el.line, "island <%s> takes no children: the browser owns its subtree", el.tag)
+			}
 		}
 	}
 	var rest []node

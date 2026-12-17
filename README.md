@@ -102,7 +102,48 @@ Component parameters on `On*` fields are wrapped so the parent re-renders after 
 - `Render()` returns a tree of `gozer.Node`. The renderer diffs it against what is mounted (keyed and positional matching, components keep state by type and position) and emits ops: insert, remove, move, attribute, property, text, listen.
 - Ops go out in numbered batches; the client acks each. On reconnect it sends the last applied number and the server replays the rest. An unknown or expired circuit makes the client reload.
 - Bound inputs record what the browser already shows when an event arrives, so fast typing is not overwritten by stale echoes, and rejected input is reverted.
-- `client/gozer.js` (embedded, ~250 lines, no dependencies) applies ops, forwards events, intercepts same-origin links, and runs JS interop calls.
+- `client/gozer.js` (embedded, ~300 lines, no dependencies) applies ops, forwards events, intercepts same-origin links, runs JS interop calls and hosts client components.
+
+## Client components (islands)
+
+For UI where a round trip shows (an editor, a measured animation, arrow-key lists), mark a component as an island: a custom element whose children the browser owns and gozer never diffs. Declare it in a `.go` file (not a `.gozer` file):
+
+```go
+type NoteEditor struct {
+	gozer.Island[NoteEditorProps]           // props go down
+	Save   gozer.Emit[SaveDraft]            // island → server, no reply
+	Search gozer.Call[SearchQuery, []Hit]   // island → server, awaits a reply
+}
+```
+
+Use it like any component. Attributes that are not `Emit`/`Call` fields become a `NoteEditorProps{…}` literal, so a wrong prop name or type fails `go build`:
+
+```
+<NoteEditor Body=@c.body Save=@c.save Search=@c.search />
+```
+
+`go generate` also writes `islands_gozer.go` (registers the tag `gz-note-editor` and a schema hash) and `NoteEditor.gozer.ts`, the browser side's types. Commit both. The TypeScript follows `encoding/json`: `omitempty`/`omitzero` → optional, pointers, slices and maps → `| null`, `time.Time` and `[]byte` → `string`, `,string` → `string`, `any`/interfaces/outside types → `unknown`, `-` dropped, embedded structs flattened, `MarshalText` → `string`, `MarshalJSON` → `unknown`. `int64`/`uint64` fields print a warning (they can exceed 2⁵³).
+
+```ts
+import { defineNoteEditor } from "./NoteEditor.gozer";
+
+defineNoteEditor((el, host) => {
+  el.innerHTML = "<textarea></textarea>";
+  const ta = el.querySelector("textarea")!;
+  ta.value = host.props().body;
+  ta.onchange = () => host.emit("Save", { id: host.props().id, body: ta.value });
+  return host.onProps((p) => { if (host.synced()) ta.value = p.body; }); // cleanup on removal
+});
+```
+
+- `host.props()`, `host.onProps(fn)`; props are re-sent whenever their JSON changes, with a version.
+- `host.emit(name, payload)` and `await host.call(name, arg)` travel over the circuit's WebSocket. Handlers run on the circuit goroutine; a pending call never blocks it. After a handler runs, the component that rendered the island re-renders.
+- `host.synced()` is false while the props predate events or calls the island sent; keep a local draft until it is true again.
+- Payloads are untrusted: decoded strictly (unknown fields rejected) and should be validated in the handler like a form post.
+- A dropped connection keeps the island's DOM and state; on resume, unacknowledged props are replayed and unanswered events and calls are re-sent. Events run once; a call may run again if its reply was lost, so keep calls free of side effects.
+- On connect the page sends each island's schema hash; a mismatch with the server reloads the page (once per 30 s, then the error bar).
+- Load island bundles after `gozer.js` (`<script defer>` or `type="module"`). Build and embed them yourself; gozer runs no bundler. Plain JS without a build step can call `gozer.defineIsland("gz-note-editor", null, mount)` (no schema check). `client/adapters/solid.ts` turns props into a Solid signal. See `examples/demo/Notes.gozer` and `static/notepad.js`.
+- One-off commands stay on `JSRuntime.InvokeVoid`; bulk data can use `App.Handle`.
 
 ## Editor support
 

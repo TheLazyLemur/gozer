@@ -1,0 +1,42 @@
+@page "/notes"
+@import "errors"
+@import "strings"
+
+@code {
+type Notes struct {
+	gozer.Base
+	text  string
+	saves int
+}
+
+// save validates like a form post: the TypeScript types are not a security guarantee.
+func (c *Notes) save(d NoteDraft) {
+	if len(d.Text) > 10_000 {
+		return
+	}
+	c.text = d.Text
+	c.saves++
+}
+
+func (c *Notes) search(q NoteQuery) ([]string, error) {
+	if len(q.Word) > 100 {
+		return nil, errors.New("query too long")
+	}
+	var hits []string
+	for _, line := range strings.Split(c.text, "\n") {
+		if q.Word != "" && strings.Contains(line, q.Word) {
+			hits = append(hits, line)
+		}
+	}
+	return hits, nil
+}
+
+func (c *Notes) shout() { c.text = strings.ToUpper(c.text) }
+}
+
+<PageTitle>Client component</PageTitle>
+<h1>Client component</h1>
+<p>The editor is an island: plain JavaScript owns its DOM, so typing never waits for the server. It saves 300 ms after you stop typing.</p>
+<NotePad Text=@c.text Saves=@c.saves Save=@c.save Search=@c.search />
+<p>Saved on the server (<span id="saves">@c.saves</span> saves): <strong id="saved">@c.text</strong></p>
+<button class="btn" @onclick="c.shout">Upper-case it on the server</button>

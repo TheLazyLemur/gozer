@@ -91,14 +91,26 @@ func (c *NavMenu) Render() gozer.Node {
 		{
 			var _n20 []gozer.Node
 			_n20 = append(_n20, gozer.C(func(_p21 *gozer.NavLink) {
-				_p21.Href = "/errors"
+				_p21.Href = "/notes"
 				{
 					var _n22 []gozer.Node
-					_n22 = append(_n22, gozer.Text("Errors"))
+					_n22 = append(_n22, gozer.Text("Client component"))
 					_p21.ChildContent = gozer.Frag(_n22...)
 				}
 			}))
 			_n1 = append(_n1, gozer.El("li", _n20...))
+		}
+		{
+			var _n23 []gozer.Node
+			_n23 = append(_n23, gozer.C(func(_p24 *gozer.NavLink) {
+				_p24.Href = "/errors"
+				{
+					var _n25 []gozer.Node
+					_n25 = append(_n25, gozer.Text("Errors"))
+					_p24.ChildContent = gozer.Frag(_n25...)
+				}
+			}))
+			_n1 = append(_n1, gozer.El("li", _n23...))
 		}
 		_n0 = append(_n0, gozer.El("ul", _n1...))
 	}

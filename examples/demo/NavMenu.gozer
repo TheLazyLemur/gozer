@@ -5,5 +5,6 @@
     <li><NavLink Href="/todo">Todo</NavLink></li>
     <li><NavLink Href="/signup">Forms</NavLink></li>
     <li><NavLink Href="/interop">JS interop</NavLink></li>
+    <li><NavLink Href="/notes">Client component</NavLink></li>
     <li><NavLink Href="/errors">Errors</NavLink></li>
 </ul>

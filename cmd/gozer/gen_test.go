@@ -16,7 +16,7 @@ func compile(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := generate("T.gozer", "pages", "github.com/TheLazyLemur/gozer", map[string]bool{}, f, false, -1)
+	out, err := generate("T.gozer", "pages", "github.com/TheLazyLemur/gozer", map[string]bool{}, nil, f, false, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func editorOutput(t *testing.T, path, src string, dotAt int) *output {
 	if f == nil {
 		t.Fatalf("%s: %v", path, errs)
 	}
-	out, err := generate(path, "demo", "github.com/TheLazyLemur/gozer", map[string]bool{}, f, true, dotAt)
+	out, err := generate(path, "demo", "github.com/TheLazyLemur/gozer", map[string]bool{}, nil, f, true, dotAt)
 	if err != nil {
 		t.Fatal(err)
 	}

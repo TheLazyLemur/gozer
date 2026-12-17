@@ -18,7 +18,7 @@ var static embed.FS
 func main() {
 	app := gozer.New()
 	app.Title = "gozer demo"
-	app.Head = `<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js"></script>`
+	app.Head = `<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js"></script><script src="/static/notepad.js" defer></script>`
 	app.Root = gozer.Factory[App]()
 	sub, err := fs.Sub(static, "static")
 	if err != nil {

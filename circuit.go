@@ -345,6 +345,7 @@ func (c *Circuit) ack(n int) {
 const (
 	closeExpired = websocket.StatusCode(4001)
 	closeFatal   = websocket.StatusCode(4002)
+	closeSchema  = websocket.StatusCode(4003) // the page's island code is older or newer than the server
 )
 
 // attach makes conn the circuit's connection; the client has applied batches up to seq.
@@ -416,6 +417,9 @@ type inMsg struct {
 	A []json.RawMessage `json:"a"`
 	V json.RawMessage   `json:"v"`
 	E string            `json:"e"`
+	G int               `json:"g"` // island element id
+	Q int               `json:"q"` // island message seq
+	M map[string]string `json:"m"` // island tag -> schema
 }
 
 func (c *Circuit) readLoop(conn *websocket.Conn) {
@@ -463,7 +467,16 @@ func (c *Circuit) readLoop(conn *websocket.Conn) {
 		case "n":
 			c.post(func() { c.Nav.clientNavigated(m.U) })
 		case "c":
-			c.post(func() { c.JS.callGo(m.I, m.F, m.A) })
+			if m.G != 0 {
+				c.post(func() { c.islandCall(m.I, m.G, m.Q, m.F, m.V) })
+			} else {
+				c.post(func() { c.JS.callGo(m.I, m.F, m.A) })
+			}
+		case "s":
+			if schemaMismatch(m.M) {
+				conn.Close(closeSchema, "island schema mismatch")
+				return
+			}
 		}
 	}
 }

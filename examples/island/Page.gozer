@@ -1,0 +1,38 @@
+@import "slices"
+@import "strings"
+
+@code {
+type Page struct {
+	gozer.Base
+	tags []string
+}
+
+// add validates: the payload comes from the browser.
+func (c *Page) add(t NewTag) {
+	name := strings.TrimSpace(t.Name)
+	if name == "" || len(name) > 30 {
+		return
+	}
+	c.tags = append(c.tags, name)
+}
+
+func (c *Page) clear() { c.tags = nil }
+
+var known = []string{"go", "gozer", "golang", "preact", "islands", "server", "websocket"}
+
+// suggest answers a call: known tags with the prefix that are not used yet.
+func (c *Page) suggest(q TagQuery) ([]string, error) {
+	var out []string
+	for _, k := range known {
+		if q.Prefix != "" && strings.HasPrefix(k, strings.ToLower(q.Prefix)) && !slices.Contains(c.tags, k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+}
+
+<h1>Preact island</h1>
+<TagInput Tags=@c.tags Add=@c.add Suggest=@c.suggest />
+<p>The server holds @(len(c.tags)) tags.</p>
+<button @onclick="c.clear">Clear on the server</button>

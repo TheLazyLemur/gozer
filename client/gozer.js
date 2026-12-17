@@ -15,6 +15,8 @@
   const nodes = new Map([[1, mount]]); // id -> Node, or [marker, ...nodes] for raw html
   const calls = new Map(); // pending JS -> Go calls
   let callSeq = 0;
+  const islandMsgs = new Map(); // id -> island message awaiting its reply; re-sent on reconnect
+  const schemas = {}; // island tag -> schema hash, checked by the server on every connect
 
   function send(m) {
     const s = JSON.stringify(m);
@@ -31,7 +33,9 @@
       overlay.hidden = true;
       const pending = outbox;
       outbox = [];
+      if (Object.keys(schemas).length) ws.send(JSON.stringify({ t: 's', m: schemas }));
       for (const s of pending) ws.send(s);
+      for (const s of islandMsgs.values()) ws.send(s);
     };
     ws.onmessage = (e) => receive(JSON.parse(e.data));
     ws.onclose = (e) => {
@@ -39,9 +43,20 @@
       if (dead) return;
       if (e.code === 4001) { location.reload(); return; }
       if (e.code === 4002) { fatal(); return; }
+      if (e.code === 4003) { schemaReload(); return; }
       overlay.hidden = !connected;
       setTimeout(connect, Math.min(500 * 2 ** retries++, 5000));
     };
+  }
+
+  // shortcut: at most one schema reload per 30s per tab, so a stale bundle on the server shows the error bar instead of looping
+  function schemaReload() {
+    let last = 0;
+    try { last = +sessionStorage.getItem('gozer-schema-reload') || 0; } catch {}
+    if (Date.now() - last < 30000) { fatal(); return; }
+    try { sessionStorage.setItem('gozer-schema-reload', String(Date.now())); } catch {}
+    dead = true;
+    location.reload();
   }
 
   function fatal() {
@@ -66,6 +81,7 @@
         const p = calls.get(m.i);
         if (!p) return;
         calls.delete(m.i);
+        islandMsgs.delete(m.i);
         if (m.e) p.reject(new Error(m.e)); else p.resolve(m.v);
         break;
       }
@@ -228,7 +244,58 @@
   });
   window.addEventListener('popstate', () => send({ t: 'n', u: location.pathname + location.search }));
 
+  const readProps = (el) => JSON.parse(el.getAttribute('data-gz-props') || '{"v":0,"a":0,"p":null}');
+
+  // defineIsland registers a client component: a custom element whose children gozer never touches.
+  // mount(el, host) runs once per element and may return a cleanup function.
+  function defineIsland(tag, schema, mount) {
+    if (schema) { schemas[tag] = schema; send({ t: 's', m: { [tag]: schema } }); }
+    customElements.define(tag, class extends HTMLElement {
+      static observedAttributes = ['data-gz-props'];
+      connectedCallback() {
+        if (this.__host || !this.__gz) return; // prerendered copies are replaced by the live render
+        const el = this;
+        let cur = readProps(el);
+        let seq = 0;
+        const subs = new Set();
+        const synced = () => cur.a >= seq;
+        const up = (name, v) => new Promise((resolve, reject) => {
+          const i = ++callSeq;
+          const s = JSON.stringify({ t: 'c', i, g: el.__gz, q: ++seq, f: name, v });
+          calls.set(i, { resolve, reject });
+          islandMsgs.set(i, s);
+          if (ws && ws.readyState === 1) ws.send(s);
+        });
+        this.__host = {
+          props: () => cur.p,
+          onProps(fn) { subs.add(fn); return () => subs.delete(fn); },
+          emit(name, p) { up(name, p).catch((err) => console.error(`gozer: ${tag}.${name}:`, err)); },
+          call: (name, arg) => up(name, arg),
+          synced,
+        };
+        this.__update = () => {
+          const next = readProps(el);
+          if (next.v < cur.v || (next.v === cur.v && next.a <= cur.a)) return;
+          const was = synced();
+          const changed = next.v !== cur.v;
+          cur = next;
+          if (changed || (!was && synced())) for (const fn of subs) fn(cur.p);
+        };
+        this.__cleanup = mount(el, this.__host);
+      }
+      attributeChangedCallback() { if (this.__update) this.__update(); }
+      disconnectedCallback() {
+        queueMicrotask(() => { // a move disconnects and reconnects; only a removal unmounts
+          if (this.isConnected || !this.__host) return;
+          if (typeof this.__cleanup === 'function') this.__cleanup();
+          this.__host = this.__update = this.__cleanup = null;
+        });
+      }
+    });
+  }
+
   window.gozer = {
+    defineIsland,
     invoke(name, ...args) {
       const i = ++callSeq;
       return new Promise((resolve, reject) => {

@@ -1,0 +1,14 @@
+@page "/notes"
+
+@code {
+type Page struct {
+	gozer.Base
+	body string
+}
+
+func (c *Page) save(d SaveDraft) { c.body = d.Body }
+
+func (c *Page) search(q SearchQuery) ([]Hit, error) { return nil, nil }
+}
+
+<NoteEditor ID="n1" Body=@c.body Save=@c.save Search=@c.search />

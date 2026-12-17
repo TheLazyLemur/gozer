@@ -53,6 +53,8 @@ func main() {
 
 func compileTree(root, runtime string) error {
 	var errs []string
+	var dirs []string
+	uses := map[string]map[string]islandUse{} // per directory
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -62,11 +64,16 @@ func compileTree(root, runtime string) error {
 			if path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "testdata") {
 				return filepath.SkipDir
 			}
+			dirs = append(dirs, path)
 			return nil
 		}
 		switch {
 		case strings.HasSuffix(name, ".gozer"):
-			if err := compileFile(path, runtime); err != nil {
+			dir := filepath.Dir(path)
+			if uses[dir] == nil {
+				uses[dir] = scanPackage(dir).uses()
+			}
+			if err := compileFile(path, runtime, uses[dir]); err != nil {
 				errs = append(errs, err.Error())
 			}
 		case strings.HasSuffix(name, ".gozer.go"):
@@ -76,6 +83,13 @@ func compileTree(root, runtime string) error {
 	})
 	if err != nil {
 		return err
+	}
+	// after the templates, so types declared in @code are read from fresh .gozer.go files
+	for _, d := range dirs {
+		warn := func(w string) { fmt.Fprintln(os.Stderr, "gozer: warning:", w) }
+		if err := writeIslands(d, runtime, warn); err != nil {
+			errs = append(errs, err.Error())
+		}
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%s", strings.Join(errs, "\n"))
@@ -94,7 +108,7 @@ func removeOrphan(path string) {
 	}
 }
 
-func compileFile(path, runtime string) error {
+func compileFile(path, runtime string, islands map[string]islandUse) error {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -107,7 +121,7 @@ func compileFile(path, runtime string) error {
 	if err != nil {
 		return err
 	}
-	out, err := generate(path, packageName(filepath.Dir(path)), runtime, localComponents(filepath.Dir(path)), f, false, -1)
+	out, err := generate(path, packageName(filepath.Dir(path)), runtime, localComponents(filepath.Dir(path)), islands, f, false, -1)
 	if err != nil {
 		return err
 	}

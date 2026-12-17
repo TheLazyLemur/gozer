@@ -23,6 +23,7 @@ type fnode struct {
 	events map[string]int
 	kids   []*fnode
 	parent *fnode
+	owned  bool // added by island code in the browser, unknown to the server
 }
 
 type fakeDOM struct {
@@ -70,6 +71,9 @@ func (d *fakeDOM) detach(n *fnode) {
 }
 
 func (d *fakeDOM) insertBefore(parent, n *fnode, before int) {
+	if _, ok := parent.attrs[islandAttr]; ok {
+		panic(fmt.Sprintf("server op reached inside island %d", parent.id))
+	}
 	d.detach(n)
 	n.parent = parent
 	if before == 0 {
@@ -180,7 +184,9 @@ func dumpF(b *strings.Builder, n *fnode) {
 		dumpMap(b, "@", n.events)
 		b.WriteString(">")
 		for _, k := range n.kids {
-			dumpF(b, k)
+			if !k.owned {
+				dumpF(b, k)
+			}
 		}
 		b.WriteString("</>")
 	}

@@ -464,7 +464,7 @@ func (p *proxy) syncDoc(m *msg) {
 		}
 	case "textDocument/didSave":
 		// keep the generated file on disk in step, so go build matches the editor
-		if err := compileFile(path, p.runtime); err != nil {
+		if err := compileFile(path, p.runtime, scanPackage(filepath.Dir(path)).uses()); err != nil {
 			log.Printf("%v", err)
 		}
 		return
@@ -499,7 +499,7 @@ func (p *proxy) regen(path, text string, dotAt int) (*genState, []any) {
 		return nil, diags
 	}
 	dir := filepath.Dir(path)
-	out, err := generate(path, packageName(dir), p.runtime, localComponents(dir), f, true, dotAt)
+	out, err := generate(path, packageName(dir), p.runtime, localComponents(dir), scanPackage(dir).uses(), f, true, dotAt)
 	if err != nil {
 		message, line := strings.TrimPrefix(err.Error(), path+":"), 1
 		var ge *genError
